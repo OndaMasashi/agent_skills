@@ -75,7 +75,7 @@ def _draws_the_document(args: list) -> bool:
     return False
 
 
-def _cut_outside_links(rels: bytes) -> bytes | None:
+def _cut_outside_links(rels: bytes, package=None, rels_name: str = "") -> bytes | None:
     from defusedxml import ElementTree
 
     try:
@@ -83,11 +83,18 @@ def _cut_outside_links(rels: bytes) -> bytes | None:
     except (ElementTree.ParseError, ValueError, LookupError):
         return _NO_RELS
     cut = False
+    keep = None
     for entry in root.iter():
         if entry.get("TargetMode", "Internal") == "Internal":
             continue
-        if _WEB_OR_MAIL.match(entry.get("Target", "")):
-            continue
+        # ローカル追記: URL のまま残すのは、ハイパーリンクとしてだけ使われている関係だけ。
+        # 画像（r:link）など描画のときに LibreOffice が取りに行く参照は http(s) でも外す（実測）。
+        # Type は文書の作り手が自由に書けるので、その Id を本文のどの要素が使っているかも確かめる
+        if entry.get("Type", "").endswith("/hyperlink") and _WEB_OR_MAIL.match(entry.get("Target", "")):
+            if keep is None:
+                keep = _hyperlink_only_ids(_source_part(package, rels_name))
+            if entry.get("Id") in keep:
+                continue
         entry.set("TargetMode", "External")
         entry.set("Target", "about:blank")
         cut = True
@@ -97,6 +104,39 @@ def _cut_outside_links(rels: bytes) -> bytes | None:
         element.tag = element.tag.rsplit("}", 1)[-1]
     root.set("xmlns", _RELS_NS)
     return ElementTree.tostring(root)
+
+
+# ---- ローカル追記: _cut_outside_links がハイパーリンクを見分けるのに使う ----
+_HYPERLINK_TAGS = frozenset({"hyperlink", "hlinkClick", "hlinkHover"})
+
+
+def _source_part(package, rels_name: str) -> bytes | None:
+    """word/_rels/document.xml.rels なら word/document.xml の中身。無い・大きすぎる・読めないときは None。"""
+    if package is None:
+        return None
+    folder, _, name = rels_name.rpartition("_rels/")
+    try:
+        info = package.getinfo(folder + name[: -len(".rels")])
+        return package.read(info) if info.file_size <= _MAX_RELS_BYTES else None
+    except Exception:
+        return None
+
+
+def _hyperlink_only_ids(source: bytes | None) -> set[str]:
+    """ハイパーリンクの要素だけが属性に書いている値（＝そこでだけ使われる関係の Id）。読めなければ空にして全部外す。"""
+    from defusedxml import ElementTree
+
+    if source is None:
+        return set()
+    try:
+        root = ElementTree.fromstring(source)
+    except (ElementTree.ParseError, ValueError, LookupError):
+        return set()
+    in_links, elsewhere = set(), set()
+    for element in root.iter():
+        is_link = element.tag.rsplit("}", 1)[-1] in _HYPERLINK_TAGS
+        (in_links if is_link else elsewhere).update(element.attrib.values())
+    return in_links - elsewhere
 
 
 def _without_outside_links(arg: str, folder: Path) -> str:
@@ -114,7 +154,7 @@ def _without_outside_links(arg: str, folder: Path) -> str:
                     data = package.read(member) if member.file_size <= _MAX_RELS_BYTES else None
                 except Exception:  
                     data = None
-                rels = _NO_RELS if data is None else _cut_outside_links(data)
+                rels = _NO_RELS if data is None else _cut_outside_links(data, package, member.filename)
                 if rels is not None:
                     cut[member.filename] = rels
         if not cut:
