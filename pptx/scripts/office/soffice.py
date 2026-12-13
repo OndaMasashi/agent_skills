@@ -48,6 +48,7 @@ def run_soffice(args: Iterable[str], **kwargs) -> subprocess.CompletedProcess:
                 tempfile.TemporaryDirectory(prefix="lo_profile_", ignore_cleanup_errors=True)
             )
             args = [f"-env:UserInstallation={Path(profile).as_uri()}"] + args
+        _block_links_in_profiles(args)  # ローカル追記
         if _draws_the_document(args):
             copies = Path(stack.enter_context(
                 tempfile.TemporaryDirectory(prefix="lo_input_", ignore_cleanup_errors=True)
@@ -142,6 +143,62 @@ def _hyperlink_only_ids(source: bytes | None) -> set[str]:
         is_link = element.tag.rsplit("}", 1)[-1] in _HYPERLINK_TAGS
         (in_links if is_link else elsewhere).update(element.attrib.values())
     return in_links - elsewhere
+
+
+# ---- ローカル追記: LibreOffice の設定で、文書からのリンクの読み込みを止める ----
+# .rels を書き換える上の処理は OOXML にしか効かない。BlockUntrustedRefererLinks を入れると、
+# docx の外部画像に加えて ODT・HTML の外部画像も取りに行かなくなる（LibreOffice 26.2 で実測）。
+# 同じフォルダの画像へのリンク（埋め込みなし）も読まなくなり、HTML・ODT の手元の画像は PDF に出ない（実測）。
+# OOXML では同じリンクを上の _cut_outside_links が前から外している。描画したい画像は文書に埋め込む
+_BLOCK_LINKS_ITEM = (
+    '<item oor:path="/org.openoffice.Office.Common/Security/Scripting">'
+    '<prop oor:name="BlockUntrustedRefererLinks" oor:op="fuse"><value>true</value></prop></item>'
+)
+_EMPTY_XCU = (
+    '<?xml version="1.0" encoding="UTF-8"?>\n'
+    '<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" '
+    'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\n</oor:items>\n'
+)
+_OLD_BLOCK_LINKS_ITEMS = re.compile(
+    r'<item oor:path="/org\.openoffice\.Office\.Common/Security/Scripting">'
+    r'<prop oor:name="BlockUntrustedRefererLinks"[^>]*>.*?</item>\s*',
+    re.S,
+)
+
+
+def block_untrusted_links(profile: Path) -> None:
+    """UserInstallation のフォルダの設定（user/registrymodifications.xcu）に BlockUntrustedRefererLinks を入れる。
+    同じ設定の古い項目（false を含む）は外して末尾に入れ直し、閉じタグの無い・壊れた xcu は作り直す。
+    呼ぶ側が渡したプロファイルも書き換えたまま残る（普段使いの LibreOffice のプロファイルは渡さない）。"""
+    xcu = Path(profile) / "user" / "registrymodifications.xcu"
+    text = xcu.read_text(encoding="utf-8", errors="replace") if xcu.exists() else _EMPTY_XCU
+    if text.count("BlockUntrustedRefererLinks") == 1 and _BLOCK_LINKS_ITEM in text:
+        return
+    text = _OLD_BLOCK_LINKS_ITEMS.sub("", text)
+    if "</oor:items>" not in text:
+        text = _EMPTY_XCU
+    xcu.parent.mkdir(parents=True, exist_ok=True)
+    # 一時ファイルに書いてから差し替える: 途中で止まっても空の xcu を残さず、xcu がリンクでも先を書き換えない
+    handle, temporary = tempfile.mkstemp(dir=xcu.parent, prefix=".xcu-")
+    with os.fdopen(handle, "w", encoding="utf-8") as out:
+        out.write(text.replace("</oor:items>", _BLOCK_LINKS_ITEM + "\n</oor:items>", 1))
+    os.replace(temporary, xcu)
+
+
+def _block_links_in_profiles(args: list) -> None:
+    from urllib.parse import urlparse
+    from urllib.request import url2pathname
+
+    for arg in map(str, args):
+        flag, _, url = arg.partition("=")
+        if flag != "-env:UserInstallation":
+            continue
+        parsed = urlparse(url)
+        if parsed.scheme.lower() != "file" or not parsed.path:
+            raise ValueError(f"-env:UserInstallation must be a file: URL so links can be blocked, got {url!r}")
+        # file://server/share/...（一時フォルダが UNC のとき）はホスト名ごとパスに戻す
+        where = parsed.path if parsed.netloc in ("", "localhost") else f"//{parsed.netloc}{parsed.path}"
+        block_untrusted_links(Path(url2pathname(where)))
 
 
 def _without_outside_links(arg: str, folder: Path) -> str:

@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from office.soffice import get_soffice_env
+from office.soffice import block_untrusted_links, get_soffice_env
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +58,12 @@ def accept_changes(
 
     if not _setup_libreoffice_macro():
         return None, "Error: Failed to setup LibreOffice macro"
+
+    # ローカル追記: このスクリプトは run_soffice を通らないので、文書を開く前にリンクの読み込みを止める
+    try:
+        block_untrusted_links(LIBREOFFICE_PROFILE)
+    except OSError as e:
+        return None, f"Error: Could not block untrusted links in the LibreOffice profile: {e}"
 
     cmd = [
         "soffice",
