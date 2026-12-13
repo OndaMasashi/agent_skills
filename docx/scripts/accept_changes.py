@@ -7,14 +7,18 @@ import argparse
 import logging
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 from office.soffice import get_soffice_env
 
 logger = logging.getLogger(__name__)
 
-LIBREOFFICE_PROFILE = "/tmp/libreoffice_docx_profile"
-MACRO_DIR = f"{LIBREOFFICE_PROFILE}/user/basic/Standard"
+# ローカル追記（Windows）: "/tmp/..." と "file:///tmp/..." は Windows では使えない場所になるので、
+# OS の一時フォルダの下に置き、URL は as_uri() で作る（TMPDIR の無い Linux では従来どおり /tmp の下）
+LIBREOFFICE_PROFILE = Path(tempfile.gettempdir()) / "libreoffice_docx_profile"
+PROFILE_URL = LIBREOFFICE_PROFILE.as_uri()
+MACRO_DIR = LIBREOFFICE_PROFILE / "user" / "basic" / "Standard"
 
 ACCEPT_CHANGES_MACRO = """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE script:module PUBLIC "-//OpenOffice.org//DTD OfficeDocument 1.0//EN" "module.dtd">
@@ -58,7 +62,7 @@ def accept_changes(
     cmd = [
         "soffice",
         "--headless",
-        f"-env:UserInstallation=file://{LIBREOFFICE_PROFILE}",
+        f"-env:UserInstallation={PROFILE_URL}",
         "--norestore",
         "vnd.sun.star.script:Standard.Module1.AcceptAllTrackedChanges?language=Basic&location=application",
         str(output_path.absolute()),
@@ -100,7 +104,7 @@ def _setup_libreoffice_macro() -> bool:
             [
                 "soffice",
                 "--headless",
-                f"-env:UserInstallation=file://{LIBREOFFICE_PROFILE}",
+                f"-env:UserInstallation={PROFILE_URL}",
                 "--terminate_after_init",
             ],
             capture_output=True,
