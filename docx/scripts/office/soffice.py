@@ -135,6 +135,10 @@ def _without_outside_links(arg: str, folder: Path) -> str:
 
 
 def _needs_shim() -> bool:
+    # ローカル追記（Windows）: shim は Linux の LD_PRELOAD 用。Windows の Python には
+    # socket.AF_UNIX が無く、ここで AttributeError になって LibreOffice を呼べなかった
+    if os.name == "nt" or not hasattr(socket, "AF_UNIX"):
+        return False
     try:
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         s.close()
