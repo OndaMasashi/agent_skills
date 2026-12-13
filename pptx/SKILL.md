@@ -77,6 +77,7 @@ python scripts/add_slide.py unpacked/ slide2.xml --after slide2.xml   # duplicat
 python scripts/clean.py unpacked/                                     # after deletions: removes orphaned slides, media, rels
 # edit slide content in ppt/slides/slideN.xml
 (cd unpacked && rm -f ../out.pptx && zip -XrDy ../out.pptx .)         # zip from INSIDE the dir; rm first or deleted parts survive
+# Windows（ローカル追記）: Info-ZIP の zip は -y 非対応で止まる → zip -XrD を使う（展開は zipfile なので展開先にシンボリックリンクは生じない）
 python scripts/office/validate.py out.pptx --original deck.pptx
 ```
 

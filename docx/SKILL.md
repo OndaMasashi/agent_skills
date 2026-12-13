@@ -55,6 +55,7 @@ python3 -c "import sys,zipfile; zipfile.ZipFile(sys.argv[1]).extractall('unpacke
 python scripts/merge_runs.py unpacked/   # coalesce fragmented runs so text is findable
 # edit unpacked/word/document.xml in place — do NOT reformat or pretty-print
 (cd unpacked && rm -f ../out.docx && zip -XrDy ../out.docx .)
+# Windows（ローカル追記）: Info-ZIP の zip は -y 非対応で止まる → zip -XrD を使う（展開は zipfile なので展開先にシンボリックリンクは生じない）
 python scripts/office/validate.py out.docx --original doc.docx   # XSD checks; --auto-repair fixes common issues
 # redlining? add --author "<the name you redlined under>" to check every edit is tracked
 ```
