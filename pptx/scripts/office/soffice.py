@@ -111,12 +111,17 @@ _HYPERLINK_TAGS = frozenset({"hyperlink", "hlinkClick", "hlinkHover"})
 
 
 def _source_part(package, rels_name: str) -> bytes | None:
-    """word/_rels/document.xml.rels なら word/document.xml の中身。無い・大きすぎる・読めないときは None。"""
+    """word/_rels/document.xml.rels なら word/document.xml の中身。無い・大きすぎる・読めないときは None。
+    同じ名前（大文字小文字違いを含む）の部品が複数あると LibreOffice がどれを読むか分からないので None。"""
     if package is None:
         return None
     folder, _, name = rels_name.rpartition("_rels/")
+    source = folder + name[: -len(".rels")]
+    names = [info.filename.lower() for info in package.infolist()]
+    if names.count(source.lower()) != 1 or names.count(rels_name.lower()) != 1:
+        return None
     try:
-        info = package.getinfo(folder + name[: -len(".rels")])
+        info = package.getinfo(source)
         return package.read(info) if info.file_size <= _MAX_RELS_BYTES else None
     except Exception:
         return None
