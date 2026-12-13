@@ -5,9 +5,11 @@ Requires LibreOffice (soffice) to be installed.
 
 import argparse
 import logging
+import re
 import shutil
 import subprocess
 import tempfile
+import zipfile
 from pathlib import Path
 
 from office.soffice import block_untrusted_links, get_soffice_env
@@ -84,18 +86,50 @@ def accept_changes(
             env=get_soffice_env(),
         )
     except subprocess.TimeoutExpired:
-        return (
-            None,
-            f"Successfully accepted all tracked changes: {input_file} -> {output_file}",
-        )
+        result = None  # ローカル追記: 時間切れでも成功と決めつけず、下で出力を確かめる
 
-    if result.returncode != 0:
+    if result is not None and result.returncode != 0:
         return None, f"Error: LibreOffice failed: {result.stderr}"
+
+    # ローカル追記: LibreOffice は黙ってマクロを動かさないことがある（プロファイルの設定ファイルが
+    # 空の状態からの初回で実測）ので、出力に変更履歴が残っていないかを確かめてから成功と言う
+    left = _tracked_changes_left(output_path)
+    if left:
+        note = "LibreOffice timed out after 30 seconds. " if result is None else ""
+        return None, f"Error: {note}{left}"
 
     return (
         None,
         f"Successfully accepted all tracked changes: {input_file} -> {output_file}",
     )
+
+
+# ローカル追記: 変更履歴の要素（挿入・削除・移動・セル・書式や表の変更）。delText や moveFromRangeStart は含めない。
+# セル・表の印も承諾の後に LibreOffice が消すことを実測済み
+_TRACKED_CHANGE = re.compile(rb"<(?:[\w.-]+:)?(?:ins|del|moveFrom|moveTo|cell(?:Ins|Del|Merge)|\w+Change)[\s/>]")
+# 承諾の対象になる部品（本文・ヘッダー・フッター・脚注・コメント）。定型句（glossary）などは見ない
+_ACCEPTED_PART = re.compile(r"word/(?:document|header|footer|footnotes|endnotes|comments)\w*\.xml")
+_MAX_PART_BYTES = 256 * 1024 * 1024
+
+
+def _tracked_changes_left(path: Path) -> str | None:
+    """出力の本文などの部品に変更履歴が残っていれば、その説明を返す（ローカル追記）。"""
+    try:
+        with zipfile.ZipFile(path) as package:
+            for info in package.infolist():  # 同じ名前の部品が重なっていても全部見る
+                if not _ACCEPTED_PART.fullmatch(info.filename.lower()):
+                    continue
+                if info.file_size > _MAX_PART_BYTES:
+                    return f"{info.filename} of {path} is too large to check that the tracked changes were accepted"
+                if _TRACKED_CHANGE.search(package.read(info)):
+                    return (
+                        f"Tracked changes are still in {info.filename} of {path}; LibreOffice did not accept them. "
+                        f"Run it again; if the same happens, delete {LIBREOFFICE_PROFILE} and check that the "
+                        "document is not protected against accepting tracked changes."
+                    )
+    except Exception as e:  # 壊れた・暗号化された・未対応の圧縮など、読めなければ成功とは言わない
+        return f"Could not read {path} to check that the tracked changes were accepted: {e}"
+    return None
 
 
 def _setup_libreoffice_macro() -> bool:
